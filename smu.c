@@ -46,6 +46,9 @@ static struct {
   u32 pm_dram_map_size;
   u32 pm_dram_map_size_alt;
 
+  // PM table version resolved when the DRAM base is first fetched.
+  u32 pm_table_version;
+
   // Internal tracker to determine the minimum interval required to
   //  refresh the metrics table.
   u32 pm_jiffies;
@@ -73,6 +76,7 @@ static struct {
     .pm_dram_base_alt = 0,
     .pm_dram_map_size = 0,
     .pm_dram_map_size_alt = 0,
+    .pm_table_version = 0,
     .pm_jiffies = 0,
 
     .pm_table_virt_addr = NULL,
@@ -1284,6 +1288,8 @@ enum smu_return_val smu_read_pm_table(struct pci_dev *dev, unsigned char *dst,
       }
     }
 
+    g_smu.pm_table_version = version;
+
     ret = smu_update_pmtable_size(version);
     if (ret != SMU_Return_OK) {
       pr_err("Unknown PM table version: 0x%08X", version);
@@ -1300,7 +1306,7 @@ enum smu_return_val smu_read_pm_table(struct pci_dev *dev, unsigned char *dst,
   if (*len < g_smu.pm_dram_map_size) {
     pr_warn(
         "Insufficient buffer size for PM table read: %lu < %d version: 0x%X",
-        *len, g_smu.pm_dram_map_size, version);
+        *len, g_smu.pm_dram_map_size, g_smu.pm_table_version);
 
     *len = g_smu.pm_dram_map_size;
     return SMU_Return_InsufficientSize;
