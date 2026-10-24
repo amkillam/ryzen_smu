@@ -698,9 +698,9 @@ void signal_interrupt(int sig) {
 }
 
 // Checks if the program has the required permissions for the driver.
-// If it doesn't, it attempts to re-execute the program using `sudo`.
+// If it doesn't, it re-executes the program using `sudo` and never returns.
 // If the sudo executable cannot be located, it will bail with an error message.
-int elevate_if_necessary(int argc, char** argv) {
+void elevate_if_necessary(int argc, char** argv) {
     static const char* access_paths[] = { "/bin", "/sbin", "/usr/bin", "/usr/sbin" };
 
     char sudo_path[1024], self_path[1024];
@@ -709,7 +709,7 @@ int elevate_if_necessary(int argc, char** argv) {
     int found, i;
 
     if (geteuid() == 0)
-        return 1;
+        return;
 
     found = 0;
     for (i = 0; i < sizeof(access_paths) / sizeof(access_paths[0]); i++) {
@@ -768,8 +768,7 @@ int main(int argc, char** argv) {
         exit(-1);
     }
 
-    if (!elevate_if_necessary(argc, argv))
-        exit(0);
+    elevate_if_necessary(argc, argv);
 
     ret = smu_init(&obj);
     if (ret != SMU_Return_OK) {

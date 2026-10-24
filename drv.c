@@ -96,6 +96,10 @@ static struct ryzen_smu_data {
     .pm_table_read_size   = PM_TABLE_MAX_SIZE,
 };
 
+// Serialises ownership of the singleton driver state across root complexes:
+//  probe()/remove() of different PCI devices can run concurrently, so the
+//  device/kobject/buffer globals need it. Sysfs readers are not covered -- the
+//  read path is kept safe by kernfs_remove() draining active references.
 static DEFINE_MUTEX(drv_probe_mutex);
 
 /* SMU Command Parameters. */
