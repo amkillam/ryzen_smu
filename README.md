@@ -3,7 +3,7 @@
 <img src="pics/preview1.jpg" width="400" height="650"> <img src="pics/preview2.jpg" width="400" height="650">
 
 <small>*N.B. Images above shows the potential capabilities of this driver, retrieved using the
-[monitor_cpu](userspace/monitor_cpu.c)* utility. Other processors will require tweaking on the
+[monitor_CPU](userspace/monitor_cpu.c)* utility. Other processors will require tweaking on the
 user's part or additional tools.</small>
 
 **Ryzen SMU** is a Linux kernel driver that exposes access to the SMU (System Management Unit) for
@@ -76,8 +76,6 @@ exposed:
 - `pm_table_size`
 - `pm_table`
 
-
-
 ## Installation
 
 The kernel module may be installed either by DKMS or manually building and inserting the module.
@@ -94,7 +92,7 @@ cd ryzen_smu
 sudo make dkms-install
 ```
 
-Proxmox users can download linux headers with the package `proxmox-default-headers` instead of `linux-headers-$(uname -r)`
+Proxmox users can download Linux headers with the package `proxmox-default-headers` instead of `linux-headers-$(uname -r)`
 
 ### Arch Linux
 
@@ -147,7 +145,7 @@ Upon loading the module, you should see output in your `dmesg` window listing th
 
 After which you can verify the existence of the sysfs files and attempt to read them:
 
-```
+```text
 # ls -lah /sys/kernel/ryzen_smu_drv
 total 0
 drwxr-xr-x  2 root root    0 May  7 03:01 ./
@@ -175,14 +173,14 @@ SMU v46.54.0
 4
 
 # cat /sys/kernel/ryzen_smu_drv/drv_version
-0.1.7
+0.2.0
 
 ```
 
 Following which, you can run the [test.py script](scripts/test.py) to verify that SMU and SMN
 functionality is working:
 
-```
+```text
 # python3 scripts/test.py
 Retrieved SMU Version: v46.54.0
 Processor Code Name: Matisse
@@ -195,7 +193,7 @@ Everything seems to be working properly!
 
 ## Explaining Sysfs Files
 
-#### `/sys/kernel/ryzen_smu_drv/drv_version`
+### `/sys/kernel/ryzen_smu_drv/drv_version`
 
 Lists the string-representation of the driver (and thus interface) version. For userspace
 applications, they should make sure this version is within the expected range.
@@ -233,7 +231,7 @@ Note: This file returns a string representation of the "Value" field above.
 Returns a numeric index containing the running processor's codename based on the following
 enumeration:
 
-| Hex | Decimal | Code Name      |
+| HEX | Decimal | Code Name      |
 |:---:|:-------:|:--------------:|
 | 00h | 0       | Unknown        |
 | 01h | 1       | Colfax         |
@@ -274,7 +272,7 @@ little-endian encoded value.
 
 The SMU returns the following possible values which indicate the result of a command execution:
 
-| Hex | Decimal | Explanation                   |
+| HEX | Decimal | Explanation                   |
 |:---:|:-------:|:-----------------------------:|
 | 00h | 0       | WAITING                       |
 | 01h | 1       | OK                            |
@@ -285,7 +283,7 @@ The SMU returns the following possible values which indicate the result of a com
 
 In addition to this, several custom error codes are also implemented by the driver:
 
-| Hex | Decimal | Explanation                   |
+| HEX | Decimal | Explanation                   |
 |:---:|:-------:|:-----------------------------:|
 | FBh | 251     | COMMAND TIMEOUT               |
 | FAh | 250     | INVALID ARGUMENT              |
@@ -293,7 +291,6 @@ In addition to this, several custom error codes are also implemented by the driv
 | F8h | 248     | INSUFFICIENT BUFFER SIZE      |
 | F7h | 247     | MEMORY MAP ERROR              |
 | F6h | 246     | PCI PROGRAMMING ERROR         |
-
 
 #### `/sys/kernel/ryzen_smu_drv/smu_args`
 
@@ -352,7 +349,7 @@ whose structure is determined by the version of the table.
 
 The driver supports the following module parameter(s):
 
-#### `smu_timeout_attempts`
+### `smu_timeout_attempts`
 
 When executing an SMU command, either by reading `pm_table` or manually, via `smu_args` and
 `smu_cmd`, the driver will retry this many times before considering the command to have timed out.
@@ -408,7 +405,6 @@ int main(int argc, char** argv) {
 ```
 
 N.B. This header file must be compatible with the version of the driver installed.
-
 
 ## Example Usage
 
