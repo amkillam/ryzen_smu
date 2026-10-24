@@ -341,6 +341,10 @@ Note: File is a 32 bit word encoded in little-endian binary order.
 
 On supported platforms, this file contains the PM table for the processor, as updated by the SMU.
 
+The file is a binary attribute and sysfs returns at most `PAGE_SIZE` bytes per read, so callers must
+keep reading until `pm_table_size` bytes have been collected. The table is refreshed once, on the
+first chunk of each read sequence.
+
 Note: This file is encoded directly by the SMU and contains an array of 32-bit floating point values
 whose structure is determined by the version of the table.
 

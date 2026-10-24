@@ -3,6 +3,7 @@
 /* Ryzen SMU Command Driver */
 
 #include <linux/types.h>
+#include <linux/fs.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/errno.h>
@@ -49,6 +50,13 @@ MODULE_LICENSE("GPL");
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
     #error "Unsupported kernel version. Minimum: v4.19"
+#endif
+
+// bin_attribute became const-qualified in v6.14.
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 14, 0)
+    #define BIN_ATTR_CONST const
+#else
+    #define BIN_ATTR_CONST
 #endif
 
 #define __RO_ATTR(attr) \
@@ -113,14 +121,23 @@ static ssize_t codename_show(struct kobject *kobj, struct kobj_attribute *attr, 
     return sprintf(buff, "%02d\n", smu_get_codename());
 }
 
-static ssize_t pm_table_show(struct kobject *kobj, struct kobj_attribute *attr, char *buff) {
-    size_t n;
+// sysfs hands a binary attribute at most PAGE_SIZE per read, so the table is
+//  served in chunks. Refresh it once per read sequence, at offset zero.
+static ssize_t pm_table_read(struct file *file, struct kobject *kobj,
+                             BIN_ATTR_CONST struct bin_attribute *attr,
+                             char *buff, loff_t off, size_t n) {
+    size_t avail;
 
-    if (smu_read_pm_table(g_driver.device, g_driver.pm_table, &g_driver.pm_table_read_size) != SMU_Return_OK)
+    if (!off &&
+        smu_read_pm_table(g_driver.device, g_driver.pm_table, &g_driver.pm_table_read_size) != SMU_Return_OK)
         return 0;
 
-    n = min(g_driver.pm_table_read_size, (size_t)PAGE_SIZE);
-    memcpy(buff, g_driver.pm_table, n);
+    if (off < 0 || (size_t)off >= g_driver.pm_table_read_size)
+        return 0;
+
+    avail = g_driver.pm_table_read_size - (size_t)off;
+    n = min(n, avail);
+    memcpy(buff, g_driver.pm_table + off, n);
     return n;
 }
 
@@ -277,9 +294,14 @@ __RO_ATTR (version);
 __RO_ATTR (mp1_if_version);
 __RO_ATTR (codename);
 
-__RO_ATTR (pm_table);
 __RO_ATTR (pm_table_size);
 __RO_ATTR (pm_table_version);
+
+// PM tables exceed PAGE_SIZE, so this one is a binary attribute.
+static BIN_ATTR_CONST struct bin_attribute dev_attr_pm_table = {
+    .attr = { .name = "pm_table", .mode = S_IRUSR | S_IRGRP | S_IROTH },
+    .read = pm_table_read,
+};
 
 __RW_ATTR (rsmu_cmd);
 __RW_ATTR (mp1_smu_cmd);
@@ -314,8 +336,17 @@ static struct attribute *drv_attrs[MAX_ATTRS_LEN] = {
     NULL,
 };
 
+static BIN_ATTR_CONST struct bin_attribute *drv_bin_attrs[] = {
+    // PM Table Optional Pointer
+    NULL,
+
+    // Termination Pointer
+    NULL,
+};
+
 static struct attribute_group drv_attr_group = {
     .attrs = drv_attrs,
+    .bin_attrs = drv_bin_attrs,
 };
 
 static int ryzen_smu_get_version(enum smu_mailbox mb, int show) {
@@ -356,7 +387,7 @@ static int ryzen_smu_probe(struct pci_dev *dev, const struct pci_device_id *id) 
     drv_attrs[MAX_ATTRS_LEN - 5] = NULL;
     drv_attrs[MAX_ATTRS_LEN - 4] = NULL;
     drv_attrs[MAX_ATTRS_LEN - 3] = NULL;
-    drv_attrs[MAX_ATTRS_LEN - 2] = NULL;
+    drv_bin_attrs[0] = NULL;
 
     g_driver.device = dev;
 
@@ -421,10 +452,10 @@ static int ryzen_smu_probe(struct pci_dev *dev, const struct pci_device_id *id) 
             pr_debug("Probe succeeded: read %ld bytes", g_driver.pm_table_read_size);
 
             drv_attrs[MAX_ATTRS_LEN - 4] = &dev_attr_pm_table_size.attr;
-            drv_attrs[MAX_ATTRS_LEN - 3] = &dev_attr_pm_table.attr;
+            drv_bin_attrs[0] = &dev_attr_pm_table;
 
             if (g_driver.pm_table_version)
-                drv_attrs[MAX_ATTRS_LEN - 2] = &dev_attr_pm_table_version.attr;
+                drv_attrs[MAX_ATTRS_LEN - 3] = &dev_attr_pm_table_version.attr;
         }
         else
             pr_err("Failed to probe the PM table -- disabling feature (%d)", ret);
