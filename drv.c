@@ -498,6 +498,13 @@ _PROBE_DONE:
 static void ryzen_smu_remove(struct pci_dev *dev) {
     mutex_lock(&drv_probe_mutex);
 
+    // A second matching root complex short-circuits probe without taking
+    //  ownership, so it must not tear the singleton interface down.
+    if (g_driver.device != dev) {
+        mutex_unlock(&drv_probe_mutex);
+        return;
+    }
+
     // Sysfs reads use the PM table buffer and the SMU mappings, so tear the
     //  interface down first: kernfs_remove() waits for in-flight readers.
     if (g_driver.drv_kobj) {
