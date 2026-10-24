@@ -872,11 +872,17 @@ enum smu_return_val smu_transfer_2nd_table_to_dram(struct pci_dev *dev) {
   return smu_send_command(dev, fn, &args, MAILBOX_TYPE_RSMU);
 }
 
+// The SMU rejects mailbox commands issued back-to-back, so a version query sent
+//  right after a table transfer can come back busy or prereq-rejected.
+#define PM_VERSION_RETRIES   5
+#define PM_VERSION_RETRY_MS  10
+
 enum smu_return_val smu_get_pm_table_version(struct pci_dev *dev,
                                              u32 *version) {
   enum smu_return_val ret;
   smu_req_args_t args;
   u32 fn;
+  int attempt;
 
   /**
    * For some codenames, there are different PM tables for each chip.
@@ -914,9 +920,18 @@ enum smu_return_val smu_get_pm_table_version(struct pci_dev *dev,
     return SMU_Return_Unsupported;
   }
 
-  smu_args_init(&args, 0);
+  for (attempt = 1;; attempt++) {
+    smu_args_init(&args, 0);
+    ret = smu_send_command(dev, fn, &args, MAILBOX_TYPE_RSMU);
 
-  ret = smu_send_command(dev, fn, &args, MAILBOX_TYPE_RSMU);
+    if (attempt >= PM_VERSION_RETRIES ||
+        (ret != SMU_Return_CmdRejectedBusy &&
+         ret != SMU_Return_CmdRejectedPrereq))
+      break;
+
+    msleep(PM_VERSION_RETRY_MS);
+  }
+
   *version = args.s.arg0;
 
   return ret;
