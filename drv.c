@@ -498,15 +498,18 @@ _PROBE_DONE:
 static void ryzen_smu_remove(struct pci_dev *dev) {
     mutex_lock(&drv_probe_mutex);
 
+    // Sysfs reads use the PM table buffer and the SMU mappings, so tear the
+    //  interface down first: kernfs_remove() waits for in-flight readers.
+    if (g_driver.drv_kobj) {
+        sysfs_remove_group(g_driver.drv_kobj, &drv_attr_group);
+        kobject_put(g_driver.drv_kobj);
+        g_driver.drv_kobj = NULL;
+    }
+
     // Free allocated resources as well as the SMU
     if (g_driver.pm_table) {
         kfree(g_driver.pm_table);
         g_driver.pm_table = NULL;
-    }
-
-    if (g_driver.drv_kobj) {
-        kobject_put(g_driver.drv_kobj);
-        g_driver.drv_kobj = NULL;
     }
 
     smu_cleanup();
