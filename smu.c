@@ -183,7 +183,8 @@ enum smu_return_val smu_send_command(struct pci_dev *dev, u32 op,
 
   // Step 1.b: A command is still being processed meaning
   //  a new command cannot be issued.
-  if (!retries && !tmp) {
+  // retries wraps on exhaustion, so only the register says whether it timed out.
+  if (!tmp) {
     mutex_unlock(&amd_smu_mutex);
     pr_debug("SMU Service Request Failed: Timeout on initial wait for mailbox "
              "availability.");
@@ -202,6 +203,8 @@ enum smu_return_val smu_send_command(struct pci_dev *dev, u32 op,
   smu_write_address(dev, cmd_addr, op);
 
   // Step 5: Wait until the Response register is non-zero.
+  // Step 1 may have used up the shared retry budget.
+  retries = smu_timeout_attempts;
   do
     if (smu_read_address(dev, rsp_addr, &tmp) != SMU_Return_OK) {
       mutex_unlock(&amd_smu_mutex);

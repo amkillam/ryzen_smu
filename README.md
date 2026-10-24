@@ -173,7 +173,7 @@ SMU v46.54.0
 4
 
 # cat /sys/kernel/ryzen_smu_drv/drv_version
-0.2.0
+0.2.1
 
 ```
 

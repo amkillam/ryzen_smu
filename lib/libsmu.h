@@ -24,7 +24,7 @@
 #include <pthread.h>
 
 /* Version the loaded driver must use to be compatible. */
-#define LIBSMU_SUPPORTED_DRIVER_VERSION                    "0.2.0"
+#define LIBSMU_SUPPORTED_DRIVER_VERSION                    "0.2.1"
 
 /**
  * SMU Mailbox Target
