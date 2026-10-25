@@ -698,41 +698,64 @@ void signal_interrupt(int sig) {
 }
 
 // Checks if the program has the required permissions for the driver.
-// If it doesn't, it attempts to re-execute the program using `sudo`.
+// If it doesn't, it re-executes the program using `sudo` and never returns.
 // If the sudo executable cannot be located, it will bail with an error message.
-int elevate_if_necessary(int argc, char** argv) {
+void elevate_if_necessary(int argc, char** argv) {
     static const char* access_paths[] = { "/bin", "/sbin", "/usr/bin", "/usr/sbin" };
 
-    char buf[1024], cmd[1024];
-    int euid, found, i;
+    char sudo_path[1024], self_path[1024];
+    char** new_argv;
+    ssize_t link_len;
+    int found, i;
 
     if (geteuid() == 0)
-        return 1;
+        return;
 
     found = 0;
     for (i = 0; i < sizeof(access_paths) / sizeof(access_paths[0]); i++) {
-        sprintf(buf, "%s/sudo", access_paths[i]);
+        sprintf(sudo_path, "%s/sudo", access_paths[i]);
 
-        if (!access(buf, F_OK)) {
+        if (!access(sudo_path, F_OK)) {
             found = 1;
             break;
         }
     }
 
-    sprintf(cmd, "%s -S ", buf);
-    if (!found || !readlink("/proc/self/exe", buf, sizeof(buf))) {
+    if (!found) {
         fprintf(stderr, "Program must be run as root.\n");
         exit(-2);
     }
 
-    strcat(cmd, buf);
-    for (i = 1; i < argc; i++) {
-        sprintf(buf, " %s", argv[i]);
-        strcat(cmd, buf);
+    // readlink() does not NUL-terminate its output; do it ourselves.
+    link_len = readlink("/proc/self/exe", self_path, sizeof(self_path) - 1);
+    if (link_len <= 0) {
+        fprintf(stderr, "Program must be run as root.\n");
+        exit(-2);
+    }
+    self_path[link_len] = '\0';
+
+    // Re-exec directly via execv (argv passed as-is, no shell involved) so
+    //  arguments can't be reinterpreted as shell syntax.
+    // Layout: sudo -S <self_path> <original args...> NULL
+    new_argv = calloc(argc + 3, sizeof(char*));
+    if (!new_argv) {
+        fprintf(stderr, "Failed to allocate memory for elevation.\n");
+        exit(-2);
     }
 
-    system(cmd);
-    return 0;
+    new_argv[0] = sudo_path;
+    new_argv[1] = "-S";
+    new_argv[2] = self_path;
+    for (i = 1; i < argc; i++)
+        new_argv[i + 2] = argv[i];
+    new_argv[argc + 2] = NULL;
+
+    execv(sudo_path, new_argv);
+
+    // execv() only returns on failure.
+    perror("Failed to elevate via sudo");
+    free(new_argv);
+    exit(-2);
 }
 
 int main(int argc, char** argv) {
@@ -745,8 +768,7 @@ int main(int argc, char** argv) {
         exit(-1);
     }
 
-    if (!elevate_if_necessary(argc, argv))
-        exit(0);
+    elevate_if_necessary(argc, argv);
 
     ret = smu_init(&obj);
     if (ret != SMU_Return_OK) {

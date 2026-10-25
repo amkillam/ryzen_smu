@@ -367,7 +367,9 @@ BREAK_OUT:
 }
 
 smu_return_val smu_read_pm_table(smu_obj_t* obj, unsigned char* dst, size_t dst_len) {
-    int ret;
+    smu_return_val ret;
+    ssize_t got = 0;
+    size_t done;
 
     // Don't attempt to execute without initialization.
     if (!obj->init)
@@ -379,12 +381,18 @@ smu_return_val smu_read_pm_table(smu_obj_t* obj, unsigned char* dst, size_t dst_
     pthread_mutex_lock(&obj->lock[SMU_MUTEX_PM]);
 
     lseek(obj->fd_pm_table, 0, SEEK_SET);
-    ret = read(obj->fd_pm_table, dst, obj->pm_table_size);
 
-    if (ret != obj->pm_table_size)
-        ret = SMU_Return_RWError;
-    else
-        ret = SMU_Return_OK;
+    // sysfs hands back at most PAGE_SIZE per read, so larger tables arrive in
+    //  chunks; the driver refreshes the table on the first chunk only.
+    ret = SMU_Return_OK;
+    for (done = 0; done < obj->pm_table_size; done += got) {
+        got = read(obj->fd_pm_table, dst + done, obj->pm_table_size - done);
+
+        if (got <= 0) {
+            ret = SMU_Return_RWError;
+            break;
+        }
+    }
 
     pthread_mutex_unlock(&obj->lock[SMU_MUTEX_PM]);
 

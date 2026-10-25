@@ -46,6 +46,9 @@ static struct {
   u32 pm_dram_map_size;
   u32 pm_dram_map_size_alt;
 
+  // PM table version resolved when the DRAM base is first fetched.
+  u32 pm_table_version;
+
   // Internal tracker to determine the minimum interval required to
   //  refresh the metrics table.
   u32 pm_jiffies;
@@ -73,6 +76,7 @@ static struct {
     .pm_dram_base_alt = 0,
     .pm_dram_map_size = 0,
     .pm_dram_map_size_alt = 0,
+    .pm_table_version = 0,
     .pm_jiffies = 0,
 
     .pm_table_virt_addr = NULL,
@@ -179,7 +183,8 @@ enum smu_return_val smu_send_command(struct pci_dev *dev, u32 op,
 
   // Step 1.b: A command is still being processed meaning
   //  a new command cannot be issued.
-  if (!retries && !tmp) {
+  // retries wraps on exhaustion, so only the register says whether it timed out.
+  if (!tmp) {
     mutex_unlock(&amd_smu_mutex);
     pr_debug("SMU Service Request Failed: Timeout on initial wait for mailbox "
              "availability.");
@@ -198,6 +203,8 @@ enum smu_return_val smu_send_command(struct pci_dev *dev, u32 op,
   smu_write_address(dev, cmd_addr, op);
 
   // Step 5: Wait until the Response register is non-zero.
+  // Step 1 may have used up the shared retry budget.
+  retries = smu_timeout_attempts;
   do
     if (smu_read_address(dev, rsp_addr, &tmp) != SMU_Return_OK) {
       mutex_unlock(&amd_smu_mutex);
@@ -210,7 +217,7 @@ enum smu_return_val smu_send_command(struct pci_dev *dev, u32 op,
   // Step 6: If the Response register contains OK, then SMU has finished
   // processing
   //  the message.
-  if (tmp != SMU_Return_OK && !retries) {
+  if (tmp != SMU_Return_OK) {
     mutex_unlock(&amd_smu_mutex);
 
     // The RSP register is still 0, the SMU is still processing the request or
@@ -872,11 +879,17 @@ enum smu_return_val smu_transfer_2nd_table_to_dram(struct pci_dev *dev) {
   return smu_send_command(dev, fn, &args, MAILBOX_TYPE_RSMU);
 }
 
+// The SMU rejects mailbox commands issued back-to-back, so a version query sent
+//  right after a table transfer can come back busy or prereq-rejected.
+#define PM_VERSION_RETRIES   5
+#define PM_VERSION_RETRY_MS  10
+
 enum smu_return_val smu_get_pm_table_version(struct pci_dev *dev,
                                              u32 *version) {
   enum smu_return_val ret;
   smu_req_args_t args;
   u32 fn;
+  int attempt;
 
   /**
    * For some codenames, there are different PM tables for each chip.
@@ -914,9 +927,18 @@ enum smu_return_val smu_get_pm_table_version(struct pci_dev *dev,
     return SMU_Return_Unsupported;
   }
 
-  smu_args_init(&args, 0);
+  for (attempt = 1;; attempt++) {
+    smu_args_init(&args, 0);
+    ret = smu_send_command(dev, fn, &args, MAILBOX_TYPE_RSMU);
 
-  ret = smu_send_command(dev, fn, &args, MAILBOX_TYPE_RSMU);
+    if (attempt >= PM_VERSION_RETRIES ||
+        (ret != SMU_Return_CmdRejectedBusy &&
+         ret != SMU_Return_CmdRejectedPrereq))
+      break;
+
+    msleep(PM_VERSION_RETRY_MS);
+  }
+
   *version = args.s.arg0;
 
   return ret;
@@ -1224,7 +1246,7 @@ u32 smu_update_pmtable_size(u32 version) {
 
 enum smu_return_val smu_read_pm_table(struct pci_dev *dev, unsigned char *dst,
                                       size_t *len) {
-  u32 ret, version, size;
+  u32 ret, version = 0, size;
 
   // The DRAM base does not change after boot meaning it only needs to be
   //  fetched once.
@@ -1269,6 +1291,8 @@ enum smu_return_val smu_read_pm_table(struct pci_dev *dev, unsigned char *dst,
       }
     }
 
+    g_smu.pm_table_version = version;
+
     ret = smu_update_pmtable_size(version);
     if (ret != SMU_Return_OK) {
       pr_err("Unknown PM table version: 0x%08X", version);
@@ -1285,7 +1309,7 @@ enum smu_return_val smu_read_pm_table(struct pci_dev *dev, unsigned char *dst,
   if (*len < g_smu.pm_dram_map_size) {
     pr_warn(
         "Insufficient buffer size for PM table read: %lu < %d version: 0x%X",
-        *len, g_smu.pm_dram_map_size, version);
+        *len, g_smu.pm_dram_map_size, g_smu.pm_table_version);
 
     *len = g_smu.pm_dram_map_size;
     return SMU_Return_InsufficientSize;
@@ -1301,12 +1325,14 @@ enum smu_return_val smu_read_pm_table(struct pci_dev *dev, unsigned char *dst,
     g_smu.pm_jiffies = jiffies;
 
     ret = smu_transfer_table_to_dram(dev);
-    if (ret != SMU_Return_OK)
+    if (ret != SMU_Return_OK && ret != SMU_Return_CmdRejectedPrereq &&
+        ret != SMU_Return_CmdRejectedBusy)
       return ret;
 
     if (g_smu.pm_dram_map_size_alt) {
       ret = smu_transfer_2nd_table_to_dram(dev);
-      if (ret != SMU_Return_OK)
+      if (ret != SMU_Return_OK && ret != SMU_Return_CmdRejectedPrereq &&
+          ret != SMU_Return_CmdRejectedBusy)
         return ret;
     }
   }
