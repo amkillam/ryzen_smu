@@ -1316,8 +1316,9 @@ enum smu_return_val smu_read_pm_table(struct pci_dev *dev, unsigned char *dst,
 
   // We only map the DRAM base(s) once for use.
   if (g_smu.pm_table_virt_addr == NULL) {
-    // From Linux documentation, it seems we should use _cache() for ioremap().
-    g_smu.pm_table_virt_addr = ioremap_cache(g_smu.pm_dram_base, size);
+    // The kernel's amd_pmc driver maps the same page with ioremap(). x86 refuses
+    // a second mapping with a different cache type, so use the same one here.
+    g_smu.pm_table_virt_addr = ioremap(g_smu.pm_dram_base, size);
 
     if (g_smu.pm_table_virt_addr == NULL) {
       pr_err("Failed to map DRAM base: %llX (0x%X B)", g_smu.pm_dram_base,
@@ -1328,7 +1329,7 @@ enum smu_return_val smu_read_pm_table(struct pci_dev *dev, unsigned char *dst,
     // In Picasso/RavenRidge 2, we map the secondary (high) address as well.
     if (g_smu.pm_dram_map_size_alt) {
       g_smu.pm_table_virt_addr_alt =
-          ioremap_cache(g_smu.pm_dram_base_alt, g_smu.pm_dram_map_size_alt);
+          ioremap(g_smu.pm_dram_base_alt, g_smu.pm_dram_map_size_alt);
 
       if (g_smu.pm_table_virt_addr_alt == NULL) {
         pr_err("Failed to map DRAM alt base: %X (0x%X B)",
